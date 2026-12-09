@@ -1,6 +1,7 @@
 package com.example.mazdamfd
 
 import android.bluetooth.BluetoothDevice
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -50,22 +51,25 @@ class MfdViewModel : ViewModel() {
         }
     }
 
-    fun connect(device: BluetoothDevice) {
+    fun connect(context: Context, device: BluetoothDevice, ble: Boolean) {
         stop()
         _state.value = _state.value.copy(demo = false, status = "CONNECTING...", values = emptyMap())
         job = viewModelScope.launch {
-            val c = ObdClient()
+            val transport = if (ble) BleTransport(context.applicationContext, device) else ClassicTransport(device)
+            val c = ObdClient(transport)
+            client = c
             try {
-                c.connect(device)
-                client = c
+                c.connect()
                 _state.value = _state.value.copy(status = "CONNECTED")
                 while (true) {
                     val m = HashMap<String, Float?>()
                     for (g in Gauges.all) {
-                        m[g.label] = try { c.read(g) } catch (e: Exception) { null }
+                        m[g.label] = c.read(g)
                     }
                     _state.value = _state.value.copy(values = m)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _state.value = _state.value.copy(status = "ERROR: ${e.message ?: "connection lost"}")
             } finally {

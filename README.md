@@ -10,8 +10,8 @@ laid out like the Nissan R34 GT-R multi-function display.
 
 ## Use
 - App starts in DEMO mode (animated values) so you can see the look without the car.
-- Pair your ELM327 adapter in Android Bluetooth settings (PIN 1234 or 0000).
-- Ignition on, tap CONNECT, pick the adapter. DISCONNECT stops; DEMO restarts the demo; the last button toggles C/F.
+- Classic Bluetooth ELM327: pair it in Android Bluetooth settings (PIN 1234 or 0000), then tap CONNECT and pick it (listed as BT).
+- Bluetooth LE adapters (Vgate vLinker / iCar Pro BT4.0): do NOT pair in Android settings. Ignition on, tap CONNECT, tap "Scan for BLE adapter", pick it (listed as BLE). DISCONNECT stops; DEMO restarts the demo; the last button toggles C/F.
 
 ## Rows and the PIDs behind them
 | Row | PID | Note |
@@ -35,3 +35,6 @@ Not compiled in my environment (no Android SDK here), so expect to fix small thi
 2. Open the Actions tab, pick "Build APK", then Run workflow (it also runs on every push).
 3. When it finishes, open the run and download the `MazdaMFD-debug-apk` artifact. Unzip it to get `app-debug.apk`.
 4. Put your `supermolot.ttf` in `app/src/main/assets/fonts/` before uploading if you want the font.
+
+## BLE notes
+BleTransport (Transport.kt) auto-detects the serial characteristics (FFF0: FFF1/FFF2, 18F0: 2AF0/2AF1, FFE0: FFE1). On Android 11 and older, location permission and the phone's Location switch must be on for scanning.

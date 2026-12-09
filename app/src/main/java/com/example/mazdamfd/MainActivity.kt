@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -28,9 +30,22 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+
+private data class Pick(val device: BluetoothDevice, val ble: Boolean)
 
 class MainActivity : ComponentActivity() {
     private val vm: MfdViewModel by viewModels()
+
+    private fun neededPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 31)
+            arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private fun hasPermissions() = neededPermissions().all {
+        ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+    }
 
     @SuppressLint("MissingPermission")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,27 +55,58 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
             var showPicker by remember { mutableStateOf(false) }
-            var devices by remember { mutableStateOf(listOf<BluetoothDevice>()) }
+            var paired by remember { mutableStateOf(listOf<Pick>()) }
+            var found by remember { mutableStateOf(listOf<Pick>()) }
+            var scanning by remember { mutableStateOf(false) }
 
-            fun loadDevices() {
-                val bm = getSystemService(BluetoothManager::class.java)
-                val adapter: BluetoothAdapter? = bm?.adapter
-                devices = adapter?.bondedDevices?.toList() ?: emptyList()
+            val adapter: BluetoothAdapter? = remember {
+                getSystemService(BluetoothManager::class.java)?.adapter
+            }
+
+            val scanCallback = remember {
+                object : ScanCallback() {
+                    override fun onScanResult(callbackType: Int, result: ScanResult) {
+                        val d = result.device
+                        if (d.name != null && found.none { it.device.address == d.address }) {
+                            found = found + Pick(d, true)
+                        }
+                    }
+                }
+            }
+
+            fun stopScan() {
+                if (scanning) {
+                    try { adapter?.bluetoothLeScanner?.stopScan(scanCallback) } catch (_: Exception) {}
+                    scanning = false
+                }
+            }
+
+            fun startScan() {
+                val scanner = adapter?.bluetoothLeScanner ?: return
+                found = emptyList()
+                scanning = true
+                try { scanner.startScan(scanCallback) } catch (_: Exception) { scanning = false }
+            }
+
+            fun openPicker() {
+                paired = adapter?.bondedDevices?.map {
+                    Pick(it, ble = it.type == BluetoothDevice.DEVICE_TYPE_LE)
+                } ?: emptyList()
                 showPicker = true
             }
 
             val permLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestPermission()
-            ) { granted -> if (granted) loadDevices() }
+                ActivityResultContracts.RequestMultiplePermissions()
+            ) { result -> if (result.values.all { it }) openPicker() }
 
-            fun openPicker() {
-                if (Build.VERSION.SDK_INT >= 31 &&
-                    ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
-                    != PackageManager.PERMISSION_GRANTED
-                ) {
-                    permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                } else {
-                    loadDevices()
+            fun onMenu() {
+                if (hasPermissions()) openPicker() else permLauncher.launch(neededPermissions())
+            }
+
+            LaunchedEffect(scanning) {
+                if (scanning) {
+                    delay(15_000)
+                    stopScan()
                 }
             }
 
@@ -68,29 +114,43 @@ class MainActivity : ComponentActivity() {
                 state = state,
                 onDisp = { vm.startDemo() },
                 onReturn = { vm.disconnect() },
-                onMenu = { openPicker() },
+                onMenu = { onMenu() },
                 onMode = { vm.toggleUnits() },
             )
 
             if (showPicker) {
-                Dialog(onDismissRequest = { showPicker = false }) {
+                Dialog(onDismissRequest = { stopScan(); showPicker = false }) {
                     Column(Modifier.background(Color(0xFF1A1A1A)).padding(16.dp)) {
-                        Text("Pick your paired ELM327 adapter", color = Color.White, fontSize = 16.sp)
+                        Text("Pick your OBD-II adapter", color = Color.White, fontSize = 16.sp)
                         Spacer(Modifier.height(8.dp))
-                        if (devices.isEmpty()) {
+                        Text(
+                            if (scanning) "Scanning for BLE adapters..." else "Scan for BLE adapter (vLinker, Vgate iCar)",
+                            color = Color(0xFFE5141C),
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { if (scanning) stopScan() else startScan() }
+                                .padding(vertical = 10.dp),
+                        )
+                        if (paired.isEmpty() && found.isEmpty()) {
                             Text(
-                                "No paired devices. Pair the OBD-II adapter in Android Bluetooth settings first (PIN is usually 1234 or 0000).",
+                                "Nothing yet. For a BLE adapter like the vLinker BT4.0, turn the ignition on, don't pair it in Android settings, and tap Scan. Classic adapters must be paired first (PIN 1234 or 0000).",
                                 color = Color.LightGray, fontSize = 13.sp,
                             )
                         }
                         LazyColumn {
-                            items(devices) { d ->
+                            items(found + paired) { p ->
                                 Text(
-                                    "${d.name ?: "Unknown"}  ${d.address}",
+                                    "${if (p.ble) "BLE  " else "BT   "}${p.device.name ?: "Unknown"}  ${p.device.address}",
                                     color = Color.White,
+                                    fontSize = 14.sp,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { showPicker = false; vm.connect(d) }
+                                        .clickable {
+                                            stopScan()
+                                            showPicker = false
+                                            vm.connect(this@MainActivity, p.device, p.ble)
+                                        }
                                         .padding(vertical = 12.dp),
                                 )
                             }
