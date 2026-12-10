@@ -1,8 +1,9 @@
 package com.example.mazdamfd
 
+import android.app.Application
 import android.bluetooth.BluetoothDevice
 import android.content.Context
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,11 +18,23 @@ data class MfdState(
     val status: String = "NOT CONNECTED",
     val demo: Boolean = true,
     val fahrenheit: Boolean = false,
+    /** Labels of gauges the user has switched off in Customize Gauges. */
+    val hidden: Set<String> = emptySet(),
 )
 
-class MfdViewModel : ViewModel() {
-    private val _state = MutableStateFlow(MfdState())
+class MfdViewModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = app.getSharedPreferences("mfd", Context.MODE_PRIVATE)
+    private val _state = MutableStateFlow(
+        MfdState(hidden = loadHidden())
+    )
     val state: StateFlow<MfdState> = _state
+
+    private fun loadHidden(): Set<String> {
+        val saved = prefs.getStringSet("hidden", emptySet())?.toSet() ?: emptySet()
+        // at least one gauge must stay on, and no more than MAX_GAUGES
+        val shown = Gauges.all.count { it.label !in saved }
+        return if (shown < 1 || shown > MAX_GAUGES) emptySet() else saved
+    }
 
     private var client: ObdClient? = null
     private var job: Job? = null
@@ -36,12 +49,12 @@ class MfdViewModel : ViewModel() {
             while (true) {
                 val s = (sin(t) + 1f) / 2f
                 val m = mapOf(
-                    "BOOST" to (-0.6f + 0.9f * s),
+                    "VOLTAGE" to (12.2f + 2.2f * s),
+                    "SPEED" to (240f * s),
                     "RPM" to (900f + 5500f * s),
-                    "LOAD" to (15f + 80f * s),
                     "OIL-TEMP" to 96f,
                     "W-TEMP" to 90f,
-                    "THROTTLE" to (5f + 90f * s),
+                    "ACCELERATION" to (5f + 90f * s),
                     "INT-TEMP" to 34f,
                 )
                 _state.value = _state.value.copy(values = m)
@@ -63,7 +76,9 @@ class MfdViewModel : ViewModel() {
                 _state.value = _state.value.copy(status = "CONNECTED")
                 while (true) {
                     val m = HashMap<String, Float?>()
-                    for (g in Gauges.all) {
+                    val visible = Gauges.all.filter { it.label !in _state.value.hidden }
+                    if (visible.isEmpty()) delay(200)
+                    for (g in visible) {
                         m[g.label] = c.read(g)
                     }
                     _state.value = _state.value.copy(values = m)
@@ -81,6 +96,13 @@ class MfdViewModel : ViewModel() {
     fun disconnect() {
         stop()
         _state.value = _state.value.copy(demo = false, status = "NOT CONNECTED", values = emptyMap())
+    }
+
+    /** Shows or hides one gauge on the main screen and remembers the choice. */
+    fun setGaugeVisible(label: String, visible: Boolean) {
+        val hidden = if (visible) _state.value.hidden - label else _state.value.hidden + label
+        _state.value = _state.value.copy(hidden = hidden)
+        prefs.edit().putStringSet("hidden", HashSet(hidden)).apply()
     }
 
     fun toggleUnits() {

@@ -29,13 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Red = Color(0xFFE5141C)
-private val Line = Color(0xFFD8D8D8)
-private val Ink = Color.White
+internal val Red = Color(0xFFE5141C)
+internal val Line = Color(0xFFD8D8D8)
+internal val Ink = Color.White
 
 /** Loads assets/fonts/supermolot.ttf (or .otf). Falls back to the system sans font if the file is missing. */
 @Composable
-private fun rememberMfdFont(): FontFamily {
+internal fun rememberMfdFont(): FontFamily {
     val ctx = LocalContext.current
     return remember {
         for (name in listOf("fonts/supermolot.ttf", "fonts/supermolot.otf")) {
@@ -53,6 +53,7 @@ fun MfdScreen(
     onDisp: () -> Unit,
     onReturn: () -> Unit,
     onMenu: () -> Unit,
+    onCustomize: () -> Unit,
     onMode: () -> Unit,
 ) {
     val font = rememberMfdFont()
@@ -62,9 +63,19 @@ fun MfdScreen(
             .background(Color.Black)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            for (g in Gauges.all) {
-                GaugeRow(g, state.values[g.label], state.fahrenheit, font, Modifier.weight(1f))
+        // Rows keep the size they have with MAX_GAUGES gauges; fewer gauges stack at the top, blank space below.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val rowHeight = (maxHeight - 3.dp * (MAX_GAUGES - 1)) / MAX_GAUGES
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                val visible = Gauges.all.filter { it.label !in state.hidden }.take(MAX_GAUGES)
+                if (visible.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("NO GAUGES SELECTED", color = Red, fontSize = 18.sp, fontFamily = font)
+                    }
+                }
+                for (g in visible) {
+                    GaugeRow(g, state.values[g.label], state.fahrenheit, font, Modifier.height(rowHeight))
+                }
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -76,6 +87,7 @@ fun MfdScreen(
             MfdButton(if (state.demo) "DEMO ON" else "DEMO", onDisp)
             MfdButton("DISCONNECT", onReturn)
             MfdButton("CONNECT", onMenu)
+            MfdButton("CUSTOMIZE", onCustomize)
             MfdButton(if (state.fahrenheit) "°F" else "°C", onMode)
             Text(
                 state.status,
@@ -90,7 +102,7 @@ fun MfdScreen(
 }
 
 @Composable
-private fun MfdButton(text: String, onClick: () -> Unit) {
+internal fun MfdButton(text: String, onClick: () -> Unit) {
     Box(
         Modifier
             .background(Color(0xFF2A2A2A))
@@ -190,20 +202,29 @@ private fun DrawScope.drawIcon(icon: GaugeIcon) {
     val h = size.height
     val s = Stroke(width = 2.5f, cap = StrokeCap.Round)
     when (icon) {
-        GaugeIcon.TURBO -> {
-            drawCircle(Ink, radius = h * 0.42f, center = Offset(w / 2, h / 2), style = s)
-            drawCircle(Ink, radius = h * 0.14f, center = Offset(w / 2, h / 2))
-            drawLine(Ink, Offset(w / 2, h * 0.08f), Offset(w / 2 + h * 0.3f, h * 0.3f), 2.5f)
+        GaugeIcon.VOLTAGE -> {
+            // battery: body, two terminals, plus sign
+            drawRect(Ink, Offset(w * 0.12f, h * 0.3f), Size(w * 0.76f, h * 0.55f), style = s)
+            drawRect(Ink, Offset(w * 0.22f, h * 0.16f), Size(w * 0.14f, h * 0.14f))
+            drawRect(Ink, Offset(w * 0.64f, h * 0.16f), Size(w * 0.14f, h * 0.14f))
+            drawLine(Ink, Offset(w * 0.5f, h * 0.45f), Offset(w * 0.5f, h * 0.7f), 3f, StrokeCap.Round)
+            drawLine(Ink, Offset(w * 0.38f, h * 0.575f), Offset(w * 0.62f, h * 0.575f), 3f, StrokeCap.Round)
+        }
+        GaugeIcon.SPEED -> {
+            drawArc(Ink, 180f, 180f, false, Offset(w / 2 - h * 0.45f, h * 0.2f), Size(h * 0.9f, h * 0.9f), style = s)
+            for (i in 0..4) {
+                val a = Math.toRadians(180.0 + i * 45.0)
+                val r1 = h * 0.45f
+                val r2 = h * 0.33f
+                val c = Offset(w / 2, h * 0.65f)
+                drawLine(Ink, Offset(c.x + (r1 * Math.cos(a)).toFloat(), c.y + (r1 * Math.sin(a)).toFloat()),
+                    Offset(c.x + (r2 * Math.cos(a)).toFloat(), c.y + (r2 * Math.sin(a)).toFloat()), 2.5f)
+            }
+            drawLine(Ink, Offset(w / 2, h * 0.65f), Offset(w / 2 + h * 0.28f, h * 0.38f), 3.5f, StrokeCap.Round)
         }
         GaugeIcon.RPM -> {
             drawArc(Ink, 150f, 240f, false, Offset(w / 2 - h * 0.42f, h * 0.08f), Size(h * 0.84f, h * 0.84f), style = s)
             drawLine(Ink, Offset(w / 2, h / 2), Offset(w / 2 + h * 0.25f, h * 0.25f), 3f, StrokeCap.Round)
-        }
-        GaugeIcon.LOAD -> {
-            for (i in 0..3) {
-                val bh = h * (0.25f + 0.2f * i)
-                drawRect(Ink, Offset(w * (0.15f + i * 0.2f), h - bh - h * 0.05f), Size(w * 0.12f, bh))
-            }
         }
         GaugeIcon.OIL_TEMP, GaugeIcon.WATER_TEMP, GaugeIcon.INTAKE_TEMP -> {
             // thermometer
@@ -215,7 +236,7 @@ private fun DrawScope.drawIcon(icon: GaugeIcon) {
                 drawLine(Ink, Offset(w * 0.45f, y), Offset(w * 0.9f, y), 2.5f, StrokeCap.Round)
             }
         }
-        GaugeIcon.THROTTLE -> {
+        GaugeIcon.ACCEL -> {
             drawCircle(Ink, radius = h * 0.4f, center = Offset(w / 2, h / 2), style = s)
             drawLine(Ink, Offset(w / 2 - h * 0.35f, h / 2 + h * 0.2f), Offset(w / 2 + h * 0.35f, h / 2 - h * 0.2f), 4f, StrokeCap.Round)
         }

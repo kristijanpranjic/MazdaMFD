@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by vm.state.collectAsStateWithLifecycle()
             var showPicker by remember { mutableStateOf(false) }
+            var showCustomize by remember { mutableStateOf(false) }
             var paired by remember { mutableStateOf(listOf<Pick>()) }
             var found by remember { mutableStateOf(listOf<Pick>()) }
             var scanning by remember { mutableStateOf(false) }
@@ -110,13 +112,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            MfdScreen(
-                state = state,
-                onDisp = { vm.startDemo() },
-                onReturn = { vm.disconnect() },
-                onMenu = { onMenu() },
-                onMode = { vm.toggleUnits() },
-            )
+            BackHandler(enabled = showCustomize) { showCustomize = false }
+
+            if (showCustomize) {
+                CustomizeScreen(
+                    hidden = state.hidden,
+                    onToggle = { label, visible -> vm.setGaugeVisible(label, visible) },
+                    onBack = { showCustomize = false },
+                )
+            } else {
+                MfdScreen(
+                    state = state,
+                    onDisp = { vm.startDemo() },
+                    onReturn = { vm.disconnect() },
+                    onMenu = { onMenu() },
+                    onCustomize = { showCustomize = true },
+                    onMode = { vm.toggleUnits() },
+                )
+            }
 
             if (showPicker) {
                 Dialog(onDismissRequest = { stopScan(); showPicker = false }) {
